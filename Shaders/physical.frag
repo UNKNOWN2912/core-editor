@@ -4,7 +4,7 @@
 layout(location = 0) out vec4 outputColor;
 layout(set = 0, binding = 0) uniform sampler2D albedoTextures[];
 
-layout(set = 2, binding = 0) uniform samplerCube cubeShadowMap[];
+layout(set = 2, binding = 0) uniform samplerCubeShadow cubeShadowMap[];
 layout(set = 2, binding = 0) uniform sampler2DArrayShadow layeredShadowMap[];
 layout(set = 2, binding = 0) uniform sampler2D shadowMap[];
 
@@ -211,6 +211,9 @@ void main()
 
     float shadow = 0.f;
 
+    float currentDepth = 0.f;
+    float closestDepth = 0.f;
+
     for (int i = 0; i < Input.lightCount; i++)
     {
         Light light = lightStorage.lights[i];
@@ -221,7 +224,7 @@ void main()
         int type = light.type;
         float intensity = light.intensity;
 
-        objectColor = objectColor * light.color;
+        // objectColor = objectColor * light.color;
 
         if (type == LightType_SpotLight)
         {
@@ -240,18 +243,14 @@ void main()
             float radius = distance(position, Input.fragPos);
 
             vec3 fragToLight = Input.fragPos - position;
-            float currentDepth = length(fragToLight);
-            vec3 uvs = (fragToLight);
-            float bias = max(0.005 * (1.0 - dot(normal, lightDirection)), 0.0005);
+            currentDepth = length(fragToLight) / 1000;
+            vec3 uvs = normalize(fragToLight);
 
-            float closestDepth = texture(cubeShadowMap[lightStorage.lights[i].shadowMapIndex], uvs).r * 100.f;
+            float bias = mix(0.0002, 0.0005, 1 - dot(lightDirection, normal));
 
-            if (currentDepth > closestDepth + bias)
-            {
-                shadow = 1.f;
-            }
+            shadow = texture(cubeShadowMap[light.shadowMapIndex], vec4(uvs.x, uvs.y, uvs.z, currentDepth - bias));
 
-            result += (BRDF(normal, lightDirection, viewDirection, objectColor, roughness, metallic) * IncomingLight(light.color, light.intensity) * max(dot(normal, lightDirection), 0.0) * (1 - shadow)) / (radius * radius);
+            result += (BRDF(normal, lightDirection, viewDirection, objectColor, roughness, metallic) * IncomingLight(light.color, light.intensity) * max(dot(normal, lightDirection), 0.0) * (shadow)) / (radius * radius);
         }
         else if (type == LightType_DirectionalLight)
         {
@@ -300,5 +299,13 @@ void main()
     if (pushConstant.inputInt == 1)
     {
         outputColor = vec4(normal, 1.0);
+    }
+    if (pushConstant.inputInt == 3)
+    {
+        outputColor.rgb = vec3(currentDepth);
+    }
+    if (pushConstant.inputInt == 4)
+    {
+        outputColor.rgb = vec3(closestDepth);
     }
 }

@@ -30,16 +30,16 @@ pushConstant;
 
 void main()
 {
-    float alpha = pushConstant.color.a;
-    if (pushConstant.albedoIndex != UIntMax)
-    {
-        alpha = texture(albedoTextures[pushConstant.albedoIndex], Input.uv).a;
-    }
+    // float alpha = pushConstant.color.a;
+    // if (pushConstant.albedoIndex != UIntMax)
+    // {
+    //     alpha = texture(albedoTextures[pushConstant.albedoIndex], Input.uv).a;
+    // }
 
-    if (alpha < 0.1)
-    {
-        discard;
-    }
+    // if (alpha < 0.1)
+    // {
+    //     discard;
+    // }
 
-    gl_FragDepth = distance(Input.cameraPos, Input.fragPos) / 100.f;
+    gl_FragDepth = distance(Input.fragPos, Input.cameraPos) / 1000.f;
 }

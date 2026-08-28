@@ -39,6 +39,10 @@ layout(set = 1, binding = 1) readonly buffer LightStorage
 }
 lightStorage;
 
+const int LightType_DirectionalLight = 0;
+const int LightType_PointLight = 1;
+const int LightType_SpotLight = 2;
+
 void main()
 {
 
@@ -57,13 +61,13 @@ void main()
     for (int i = 0; i < inData.lightCount; i++)
     {
         Light light = lightStorage.lights[i];
-
-        vec3 lightDirection = normalize(light.direction);
-        float t = clamp(distance(pos, lightDirection), 0, 1);
-        color += sunColor * pow(abs(1 - t), 4);
+        if (light.type == LightType_DirectionalLight)
+        {
+            vec3 lightDirection = normalize(light.direction);
+            float t = clamp(distance(pos, lightDirection), 0, 1);
+            color += sunColor * pow(abs(1 - t), 4);
+        }
     }
 
     albedo = vec4(color, 1.0);
-
-    // albedo = vec4(0, 0, 0, 1);
 }
