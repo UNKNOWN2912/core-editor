@@ -1,12 +1,11 @@
-#include "Assets/GLTFImporter.hpp"
 #include "CameraController.hpp"
 #include "EditorUi.hpp"
-#include "Maths/Random.hpp"
 #include "Renderer/DebugRenderer.hpp"
 #include "Vendor/json/single_include/nlohmann/json.hpp"
 #include <Engine.hpp>
 #include <filesystem>
 #include <fstream>
+#include <glm/gtc/matrix_transform.hpp>
 
 // hello world
 
@@ -26,7 +25,6 @@ class Editor : public Application
 {
 
     Surface mSurface;
-    Camera mCamera;
     CameraController mController;
     Scene mScene;
 #if ENABLE_EDITOR
@@ -36,31 +34,34 @@ class Editor : public Application
     std::string mIdShader;
     std::shared_ptr<Mesh> mBillboard = std::make_shared<Mesh>();
 
-    DebugRenderer mDebugRenderer;
+    TextRenderer mTextRenderer;
 
     void OnInitialize() override
     {
+        Renderer &renderer = Application::GetInstance()->GetRenderer();
+
         int scale = 240;
         RendererSpecification spec = GetRendererSpecification();
         spec.deviceType = DeviceType::Dedicated;
         SetRendererSpecification(spec);
-        Renderer::SetSampleCount(SampleCount::Four);
-        Renderer::SetResolution({1920, 1080});
+        renderer.SetSampleCount(SampleCount::Four);
+        renderer.SetResolution({1920, 1080});
     }
 
     void OnStart() override
     {
+        Renderer &renderer = Application::GetInstance()->GetRenderer();
 
-        mCamera.SetFov(90.f);
+        mScene.GetCamera().SetFov(90.f);
         mController.SetSensitivity(0.1f);
-        mController.SetCamera(mCamera, GetWindow());
+        mController.SetCamera(mScene.GetCamera(), GetWindow());
 
-        mSurface = Renderer::CreateSurface(GetWindow());
+        mSurface = renderer.CreateSurface(GetWindow());
         GetWindow().SetTitle("Editor");
-        GetWindow().SetFullscreen(true);
+        GetWindow().SetFullscreen(false);
 
         Light::Initialize();
-        TextRenderer::Initialize();
+        mTextRenderer.Initialize();
 
 #if ENABLE_IMPORT
         if (std::filesystem::exists("test.json"))
@@ -78,7 +79,7 @@ class Editor : public Application
 
             if (json.contains("cameraPosition"))
             {
-                mCamera.SetPosition({json["cameraPosition"][0], json["cameraPosition"][1], json["cameraPosition"][2]});
+                mScene.GetCamera().SetPosition({json["cameraPosition"][0], json["cameraPosition"][1], json["cameraPosition"][2]});
             }
         }
 #endif
@@ -90,10 +91,10 @@ class Editor : public Application
         modelImporter->Import("./Models/Cube/Cube.gltf", mScene);
         modelImporter->Import("./Models/Room/room.gltf", mScene);
 #endif
-
         if (!mScene.GetResourceManager().GetShaderManager().Has("pbr"))
         {
-            mScene.GetResourceManager().GetShaderManager().Load("pbr", "Shaders/physical.vert.spv", "Shaders/physical.frag.spv", Renderer::SetupSceneShader);
+            ShaderConfig config = GetRenderer().GetSceneShaderConfig();
+            mScene.GetResourceManager().GetShaderManager().Load("pbr", "Shaders/physical.vert.spv", "Shaders/physical.frag.spv", config);
         }
 
 #if ENABLE_EDITOR
@@ -101,15 +102,20 @@ class Editor : public Application
         mEditorUi.SetScene(mScene);
 #endif
 
-        mDebugRenderer.Initialize();
-        mDebugRenderer.Enable(true);
+        Application::GetInstance()->GetDebugRenderer().Initialize();
+        Application::GetInstance()->GetDebugRenderer().Enable(true);
 
-        mScene.GetResourceManager().GetTextureManager().SetTextureDescriptor(Renderer::GetTextureDescriptor());
+        mScene.GetResourceManager().GetTextureManager().SetTextureDescriptor(renderer.GetTextureDescriptor());
     }
 
     void OnWindowResize(const glm::uvec2 &size) override
     {
-        Renderer::ResizeSurface(mSurface, ImageFormat::BGRA8);
+        Renderer &renderer = Application::GetInstance()->GetRenderer();
+        renderer.ResizeSurface(mSurface, ImageFormat::BGRA8);
+    }
+
+    void OnMouseButtonPress(MouseButton button) override
+    {
     }
 
     void OnKeyPress(Key key) override
@@ -120,18 +126,24 @@ class Editor : public Application
         }
         if (key == Key::J)
         {
-            mDebugRenderer.Enable(!mDebugRenderer.IsEnabled());
+            Application::GetInstance()->GetDebugRenderer().Enable(!Application::GetInstance()->GetDebugRenderer().IsEnabled());
+        }
+        if (key == Key::F11)
+        {
+            GetWindow().SetFullscreen(true);
         }
     }
 
     void OnUpdate() override
     {
+        Renderer &renderer = Application::GetInstance()->GetRenderer();
+
         mController.Update();
-        mCamera.Calculate();
+        mScene.GetCamera().Calculate();
 
-        TextRenderer::SetCamera(mCamera);
+        mTextRenderer.SetCamera(mScene.GetCamera());
 
-        Renderer::BeginLightPlacement();
+        renderer.BeginLightPlacement();
 
         mScene.Each<Light>([&](Entity entity, Light &light) {
             const Transform &transform = entity.GetComponent<Transform>();
@@ -153,22 +165,20 @@ class Editor : public Application
             static glm::vec3 previousPos;
             static glm::vec3 previousFront;
 
-            if (previousPos != mCamera.GetPosition() || previousFront != mCamera.GetFront())
+            if (previousPos != mScene.GetCamera().GetPosition() || previousFront != mScene.GetCamera().GetFront())
             {
-                light.SetCamera(mCamera);
+                light.SetCamera(mScene.GetCamera());
             }
 
-            previousPos = mCamera.GetPosition();
-            previousFront = mCamera.GetFront();
-            light.GenerateShadowMap(Renderer::GetRenderCommands());
-            Renderer::AddLight(light);
+            previousPos = mScene.GetCamera().GetPosition();
+            previousFront = mScene.GetCamera().GetFront();
+            light.GenerateShadowMap(renderer.GetRenderCommands());
+            renderer.AddLight(light);
         });
 
-        Renderer::EndLightPlacement();
+        renderer.EndLightPlacement();
 
-        Renderer::BeginFrame(mCamera);
-
-        mDebugRenderer.Flush();
+        renderer.BeginFrame(mScene.GetCamera());
 
         mScene.Each<MeshRendererComponent>([&](Entity entity, MeshRendererComponent &meshRenderer) {
             if (meshRenderer.material.size() != 0 && meshRenderer.mesh.size() != 0)
@@ -178,7 +188,7 @@ class Editor : public Application
                 const Transform &transform = entity.GetComponent<Transform>();
                 if (material.drawPriority == 1)
                 {
-                    Renderer::Submit(mesh, material, transform, mScene.GetResourceManager().GetTextureManager(), mScene.GetResourceManager().GetShaderManager());
+                    renderer.Submit(mesh, material, transform, mScene.GetResourceManager().GetTextureManager(), mScene.GetResourceManager().GetShaderManager());
                 }
             }
         });
@@ -190,21 +200,25 @@ class Editor : public Application
                 const Material &material = mScene.GetResourceManager().GetMaterialManager().GetMaterial(meshRenderer.material);
                 if (material.drawPriority == 0)
                 {
-                    Renderer::Submit(mesh, material, entity.GetComponent<Transform>(), mScene.GetResourceManager().GetTextureManager(), mScene.GetResourceManager().GetShaderManager());
+                    renderer.Submit(mesh, material, entity.GetComponent<Transform>(), mScene.GetResourceManager().GetTextureManager(), mScene.GetResourceManager().GetShaderManager());
                 }
             }
         });
 
+        mEditorUi.OnGameRender();
+
+        Application::GetInstance()->GetDebugRenderer().Flush();
+
         mScene.Each<TextComponent>([&](Entity entity, TextComponent &textComponent) {
             if (textComponent.font.size() != 0 && entity.HasComponent<Transform>())
             {
-                TextRenderer::DrawText(mScene.GetResourceManager().GetFontManager().GetFont(textComponent.font), textComponent.text, textComponent.spacing, textComponent.forgroundColor, textComponent.backgroundColor, entity.GetComponent<Transform>());
+                mTextRenderer.DrawText(mScene.GetResourceManager().GetFontManager().GetFont(textComponent.font), textComponent.text, textComponent.spacing, textComponent.forgroundColor, textComponent.backgroundColor, entity.GetComponent<Transform>());
             }
         });
 
-        TextRenderer::Flush();
+        mTextRenderer.Flush();
 
-        Renderer::EndFrame();
+        renderer.EndFrame();
 
         RenderUI();
 
@@ -212,14 +226,14 @@ class Editor : public Application
         mEditorUi.Present(mSurface);
 #else
         DisableCursor();
-        Renderer::Present(mSurface);
+        renderer.Present(mSurface);
 #endif
     }
 
     void RenderUI()
     {
 #if ENABLE_EDITOR
-        mEditorUi.OnRender(mCamera, mController);
+        mEditorUi.OnRender(mScene.GetCamera(), mController);
 #endif
     }
 
@@ -233,7 +247,7 @@ class Editor : public Application
 
 #if EDITOR_LOAD_STATE
         nlohmann::json json;
-        json["cameraPosition"] = {mCamera.GetPosition().x, mCamera.GetPosition().y, mCamera.GetPosition().z};
+        json["cameraPosition"] = {mScene.GetCamera().GetPosition().x, mScene.GetCamera().GetPosition().y, mScene.GetCamera().GetPosition().z};
 
         std::ofstream output("editor.json");
         output << json;
@@ -241,7 +255,7 @@ class Editor : public Application
 #endif
 
         Light::Terminate();
-        TextRenderer::Terminate();
+        mTextRenderer.Terminate();
     }
 };
 

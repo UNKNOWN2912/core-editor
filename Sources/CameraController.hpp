@@ -83,5 +83,4 @@ private:
 
     float mSmoothness = 1.f;
 
-    glm::vec3 mEulerAngles = glm::vec3(0);
 };

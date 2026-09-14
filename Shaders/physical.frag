@@ -281,10 +281,7 @@ void main()
             vec2 uv = fragPos[cascadeIndex].xy;
 
             vec3 lightDirection = light.direction;
-
             float currentDepth = fragPos[cascadeIndex].z;
-
-            float bias = max(abs(1 - dot(normal, lightDirection)) * 0.01, 0.0005);
 
             shadow = texture(layeredShadowMap[light.shadowMapIndex], vec4(uv, cascadeIndex, currentDepth));
 

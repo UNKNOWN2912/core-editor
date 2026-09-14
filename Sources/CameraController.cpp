@@ -21,6 +21,7 @@ void CameraController::SetCamera(Camera &camera)
         .SetNearPlane(0.01f)
         .SetFarPlane(100.f);
 }
+
 const Camera &CameraController::GetCamera() const
 {
     CHROME_TRACE_FUNCTION();
@@ -36,15 +37,27 @@ void CameraController::Update()
         LOG("undefined");
     }
 
+    const Keyboard &keyboard = Application::GetInstance()->GetKeyboard();
+    mMoveForward = keyboard.GetState(Key::W) == ButtonState::Pressed;
+    mMoveBackward = keyboard.GetState(Key::S) == ButtonState::Pressed;
+    mMoveLeft = keyboard.GetState(Key::A) == ButtonState::Pressed;
+    mMoveRight = keyboard.GetState(Key::D) == ButtonState::Pressed;
+    mMoveUp = keyboard.GetState(Key::Space) == ButtonState::Pressed;
+    mMoveDown = keyboard.GetState(Key::LeftShift) == ButtonState::Pressed;
+
+    float speed = mSpeed;
+    speed *= (keyboard.GetState(Key::LeftControl) == ButtonState::Pressed) ? 10.f : 1.f;
+
     glm::vec3 cameraFront = mCamera->GetFront();
     if (mEnableMouseControl)
     {
-        cameraFront.x = glm::sin(glm::radians(mYaw)) * glm::cos(glm::radians(-mPitch));
-        cameraFront.y = glm::sin(glm::radians(-mPitch));
-        cameraFront.z = glm::cos(glm::radians(mYaw)) * glm::cos(glm::radians(-mPitch));
+        mYaw += Application::GetInstance()->GetMouse().GetOffset().x * mSensitivity;
+        mPitch += Application::GetInstance()->GetMouse().GetOffset().y * mSensitivity;
 
-        mEulerAngles.x = glm::mix(mEulerAngles.x, mYaw, 1.f);
-        mEulerAngles.y = glm::mix(mEulerAngles.y, mPitch, 1.f);
+        mPitch = glm::clamp(mPitch, -89.f, 89.f);
+        cameraFront.x = glm::sin(glm::radians(-mYaw)) * glm::cos(glm::radians(-mPitch));
+        cameraFront.y = glm::sin(glm::radians(-mPitch));
+        cameraFront.z = glm::cos(glm::radians(-mYaw)) * glm::cos(glm::radians(-mPitch));
 
         mCamera->SetFront(cameraFront);
     }
@@ -58,27 +71,27 @@ void CameraController::Update()
 
         if (mMoveForward)
         {
-            cameraPosition += forward * mSpeed * deltaTime;
+            cameraPosition += forward * speed * deltaTime;
         }
         if (mMoveBackward)
         {
-            cameraPosition -= forward * mSpeed * deltaTime;
+            cameraPosition -= forward * speed * deltaTime;
         }
         if (mMoveLeft)
         {
-            cameraPosition -= side * mSpeed * deltaTime;
+            cameraPosition -= side * speed * deltaTime;
         }
         if (mMoveRight)
         {
-            cameraPosition += side * mSpeed * deltaTime;
+            cameraPosition += side * speed * deltaTime;
         }
         if (mMoveUp)
         {
-            cameraPosition += mCamera->GetUp() * mSpeed * deltaTime;
+            cameraPosition += mCamera->GetUp() * speed * deltaTime;
         }
         if (mMoveDown)
         {
-            cameraPosition -= mCamera->GetUp() * mSpeed * deltaTime;
+            cameraPosition -= mCamera->GetUp() * speed * deltaTime;
         }
 
         mCamera->SetPosition(cameraPosition);
@@ -96,31 +109,31 @@ void CameraController::OnKeyPress(Key key)
 
     if (key == Key::W)
     {
-        mMoveForward = true;
+        // mMoveForward = true;
     }
     if (key == Key::S)
     {
-        mMoveBackward = true;
+        // mMoveBackward = true;
     }
     if (key == Key::A)
     {
-        mMoveLeft = true;
+        // mMoveLeft = true;
     }
     if (key == Key::D)
     {
-        mMoveRight = true;
+        // mMoveRight = true;
     }
     if (key == Key::Space)
     {
-        mMoveUp = true;
+        // mMoveUp = true;
     }
     if (key == Key::LeftShift)
     {
-        mMoveDown = true;
+        // mMoveDown = true;
     }
     if (key == Key::LeftControl)
     {
-        mSpeed = 25;
+        // mSpeed = 25;
     }
 }
 void CameraController::OnKeyRelease(Key key)
@@ -129,31 +142,31 @@ void CameraController::OnKeyRelease(Key key)
 
     if (key == Key::W)
     {
-        mMoveForward = false;
+        // mMoveForward = false;
     }
     if (key == Key::S)
     {
-        mMoveBackward = false;
+        // mMoveBackward = false;
     }
     if (key == Key::A)
     {
-        mMoveLeft = false;
+        // mMoveLeft = false;
     }
     if (key == Key::D)
     {
-        mMoveRight = false;
+        // mMoveRight = false;
     }
     if (key == Key::Space)
     {
-        mMoveUp = false;
+        // mMoveUp = false;
     }
     if (key == Key::LeftShift)
     {
-        mMoveDown = false;
+        // mMoveDown = false;
     }
     if (key == Key::LeftControl)
     {
-        mSpeed = 5.f;
+        // mSpeed = 5.f;
     }
 }
 void CameraController::OnMouseMove(const glm::vec2 &position, const glm::vec2 &offset)
@@ -165,10 +178,10 @@ void CameraController::OnMouseMove(const glm::vec2 &position, const glm::vec2 &o
         return;
     }
 
-    mYaw -= offset.x * mSensitivity;
-    mPitch += offset.y * mSensitivity;
+    // mYaw -= offset.x * mSensitivity;
+    // mPitch += offset.y * mSensitivity;
 
-    mPitch = glm::clamp(mPitch, -89.f, 89.f);
+    // mPitch = glm::clamp(mPitch, -89.f, 89.f);
 }
 void CameraController::OnWindowResize(const glm::vec2 &size)
 {
@@ -242,12 +255,12 @@ bool CameraController::WindowEventCallback(uint32_t code, void *data)
     }
     case WindowEvent::WindowKeyPress: {
         Key key = *(Key *)data;
-        OnKeyPress(key);
+        // OnKeyPress(key);
         break;
     }
     case WindowEvent::WindowKeyRelease: {
         Key key = *(Key *)data;
-        OnKeyRelease(key);
+        // OnKeyRelease(key);
         break;
     }
     default: {

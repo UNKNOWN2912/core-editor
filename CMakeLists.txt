@@ -15,9 +15,9 @@ include_directories("CoreEngine/Vendor/glm")
 
 
 file(GLOB sources 
-	"Sources/*.cpp",
+	"Sources/*.cpp"
     "imgui/*.cpp"
-    "imgui/misc/cpp/*.cpp",
+    "imgui/misc/cpp/*.cpp"
     "imgui/backends/imgui_impl_glfw.cpp"
     "imgui/backends/imgui_impl_vulkan.cpp"
     )

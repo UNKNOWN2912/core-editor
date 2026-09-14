@@ -1,11 +1,10 @@
 #include "EditorUi.hpp"
 #include "EntityComponentSystem/Component.hpp"
+#include "Maths/Ray.hpp"
 #include "backends/imgui_impl_glfw.h"
 #include "backends/imgui_impl_vulkan.h"
 #include "misc/cpp/imgui_stdlib.h"
-#include <cctype>
 #include <filesystem>
-#include <format>
 
 const char *const imguiColorName[] =
     {
@@ -74,142 +73,11 @@ const char *const imguiColorName[] =
         "Modal Window Dim Background ",
 };
 
-std::string ToLower(const std::string &str)
-{
-    std::string result;
-    result.reserve(str.size());
-
-    for (char ch : str)
-    {
-        result += std::tolower(ch);
-    }
-
-    return result;
-}
-
-bool FileDialog::OpenFile(std::string_view label, std::string_view rootDirectory, std::string &file, bool *opened, const FileDialogOpenFileConfig &config)
-{
-    WidgetData &data = mData[label.data()];
-    if (data.opened)
-    {
-    }
-    else
-    {
-        if (rootDirectory == "." || rootDirectory == "" || rootDirectory == "./")
-        {
-            data.currentDirectory = std::filesystem::current_path();
-        }
-        else
-        {
-            data.currentDirectory = std::filesystem::absolute(rootDirectory);
-        }
-    }
-
-    static std::string search;
-
-    ImGui::Begin(label.data(), opened);
-    ImGui::InputText("Search", &search);
-    ImGui::Text("dir: %s", data.currentDirectory.c_str());
-
-    if (ImGui::Selectable(".."))
-    {
-        data.currentDirectory = data.currentDirectory.parent_path();
-    }
-
-    std::string typeString = "F: ";
-
-    std::vector<std::filesystem::directory_entry> entries;
-
-    for (const auto &entry : std::filesystem::directory_iterator(data.currentDirectory))
-    {
-        if (!entry.is_directory())
-            continue;
-
-        entries.push_back(entry);
-    }
-    for (const auto &entry : std::filesystem::directory_iterator(data.currentDirectory))
-    {
-        if (entry.is_directory())
-            continue;
-
-        entries.push_back(entry);
-    }
-    for (const auto &entry : entries)
-    {
-        bool f = true;
-        std::string pathString = entry.path().generic_string();
-        std::string relativePathString = (std::filesystem::relative(entry.path(), data.currentDirectory).generic_string());
-        std::string searchS = (search);
-
-        for (int i = 0; i < searchS.size() && i < relativePathString.size(); i++)
-        {
-            if (std::tolower(relativePathString[i]) != std::tolower(searchS[i]))
-            {
-                f = false;
-            }
-        }
-
-        if (f == false)
-            continue;
-
-        if (relativePathString[0] == '.' && !config.showHiddenFiles)
-        {
-            continue;
-        }
-
-        typeString = "F: ";
-        if (entry.is_directory())
-        {
-            typeString = "D: ";
-        }
-
-        std::string displayPath = typeString + relativePathString;
-
-        if (entry.is_directory())
-        {
-            displayPath += '/';
-        }
-        if (ImGui::Selectable(displayPath.c_str(), data.selectedPath == entry.path(), ImGuiSelectableFlags_AllowDoubleClick))
-        {
-            if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
-            {
-                if (entry.is_directory())
-                {
-                    data.currentDirectory = std::filesystem::absolute(entry.path());
-                }
-                else
-                {
-                    data.opened = false;
-                    file = std::filesystem::absolute(entry.path()).generic_string();
-                    ImGui::End();
-                    return true;
-                }
-            }
-            else
-            {
-                data.selectedPath = entry.path();
-            }
-        }
-    }
-
-    ImGui::End();
-
-    data.opened = true;
-    return false;
-}
-
-bool FileDialog::OpenDirectory(std::string_view label, std::string_view rootDirectory, std::string &directory, bool *opened, const FileDialogOpenDirectoryConfig &config)
-{
-    ImGui::Begin(label.data(), opened);
-
-    ImGui::End();
-
-    return false;
-}
-
 void EditorUI::Initialize(const Window &window, const Surface &surface)
 {
-    ImageDeprecated sceneImage = Renderer::mSceneResolveAttachment;
+    Renderer &renderer = Application::GetInstance()->GetRenderer();
+
+    ImageDeprecated sceneImage = renderer.mSceneResolveAttachment;
     VkDescriptorPool descriptorPool = CreateDescriptorPool({
                                                                {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, IMGUI_IMPL_VULKAN_MINIMUM_SAMPLED_IMAGE_POOL_SIZE},
                                                                {VK_DESCRIPTOR_TYPE_SAMPLER, IMGUI_IMPL_VULKAN_MINIMUM_SAMPLER_POOL_SIZE},
@@ -220,12 +88,15 @@ void EditorUI::Initialize(const Window &window, const Surface &surface)
     ImGui::CreateContext();
 
     ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_DockingEnable;
-    ImGui::GetIO().Fonts->AddFontFromFileTTF("Fonts/GoogleSans-Regular.ttf", 18);
+    ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;
 
+    if (std::filesystem::exists("style.bin"))
     {
         FILE *fp = fopen("style.bin", "rb");
         fread(mEditingStyle.Colors, sizeof(mEditingStyle.Colors), 1, fp);
         fclose(fp);
+
+        mEditingStyle.FrameBorderSize = 1.f;
     }
 
     ImGui_ImplGlfw_InitForVulkan(window.GetNativeWindow(), true);
@@ -241,7 +112,7 @@ void EditorUI::Initialize(const Window &window, const Surface &surface)
             .ImageCount = surface.swapchain.GetImageCount(),
             .PipelineInfoMain =
                 {
-                    .RenderPass = Renderer::GetPresentRenderPass().GetHandle(),
+                    .RenderPass = renderer.GetPresentRenderPass().GetHandle(),
                     .Subpass = 0,
                     .MSAASamples = VK_SAMPLE_COUNT_1_BIT,
                 },
@@ -249,12 +120,11 @@ void EditorUI::Initialize(const Window &window, const Surface &surface)
 
     ImGui_ImplVulkan_Init(&initInfo);
 
-    ImageView view;
-    view.CreateImageView(sceneImage, ViewType::TwoDimensional, ImageAspect::Color, 0, 1, 0, 1, {ComponentSwizzle::R, ComponentSwizzle::G, ComponentSwizzle::B, ComponentSwizzle::One});
+    static const ImWchar range[] = {127, 255, 0};
+    ImGuiIO &io = ImGui::GetIO();
+    io.Fonts->AddFontFromFileTTF("./Fonts/GoogleSans-Regular+Icon.ttf", 20.0f);
 
-    mGameViewTexture = ImGui_ImplVulkan_AddTexture(view.GetHandle(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-    mImageViewTexture = ImGui_ImplVulkan_AddTexture(sceneImage.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-
+    mGameViewTexture = ImGui_ImplVulkan_AddTexture(sceneImage.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     mViewImages.emplace_back(sceneImage.view, sceneImage.size);
 }
 
@@ -262,30 +132,18 @@ glm::vec3 EditorUI::DragFloat3(std::string_view name, const glm::vec3 &initialVa
 {
     glm::vec3 v = initialValue;
     ImGui::DragFloat3(name.data(), &v.x, speed);
-    if (ImGui::IsMouseDragging(ImGuiMouseButton_Left) && ImGui::IsItemActive())
-    {
-        DisableCursor();
-    }
     return v;
 }
 
 void EditorUI::DragFloat3(std::string_view name, glm::vec3 &value, float speed)
 {
     ImGui::DragFloat3(name.data(), &value.x, speed);
-    if (ImGui::IsMouseDragging(ImGuiMouseButton_Left) && ImGui::IsItemActive())
-    {
-        DisableCursor();
-    }
 }
 
 float EditorUI::DragFloat(std::string_view name, float initialValue, float speed)
 {
     float v = initialValue;
     ImGui::DragFloat(name.data(), &v, speed);
-    if (ImGui::IsItemActive())
-    {
-        DisableCursor();
-    }
     return v;
 }
 
@@ -354,8 +212,12 @@ void EditorUI::FontSelector(std::string_view label, std::string &fontId)
 
 void EditorUI::ShaderImporter(bool &opened)
 {
-    ImGui::Begin("Shader importer", &opened);
+    if (!opened)
+        return;
 
+    Renderer &renderer = Application::GetInstance()->GetRenderer();
+
+    ImGui::Begin("Shader importer", &opened);
     ImGui::InputText("Identifier", &mShaderPath.id);
 
     ImGui::PushID("vertex");
@@ -366,7 +228,7 @@ void EditorUI::ShaderImporter(bool &opened)
 
     if (ImGui::GetStateStorage()->GetBool(ImGui::GetID("openVertexPath")))
     {
-        if (mFileDialog.OpenFile("Vertex Path", ".", mShaderPath.vertexPath))
+        if (mFileDialog.OpenFile("Vertex Path", ".", mShaderPath.vertexPath, nullptr, {.iconFont = mIconFont}))
         {
             ImGui::GetStateStorage()->SetBool(ImGui::GetID("openVertexPath"), false);
         }
@@ -384,7 +246,7 @@ void EditorUI::ShaderImporter(bool &opened)
 
     if (ImGui::GetStateStorage()->GetBool(ImGui::GetID("openFragmentPath")))
     {
-        if (mFileDialog.OpenFile("Fragment Path", ".", mShaderPath.fragmentPath))
+        if (mFileDialog.OpenFile("Fragment Path", ".", mShaderPath.fragmentPath, nullptr, {.iconFont = mIconFont}))
         {
             ImGui::GetStateStorage()->SetBool(ImGui::GetID("openFragmentPath"), false);
         }
@@ -395,7 +257,7 @@ void EditorUI::ShaderImporter(bool &opened)
     ImGui::PopID();
 
     Button("Import", [&] {
-        mScene->GetResourceManager().GetShaderManager().Load(mShaderPath.id, mShaderPath.vertexPath, mShaderPath.fragmentPath, Renderer::SetupSceneShader);
+        mScene->GetResourceManager().GetShaderManager().Load(mShaderPath.id, mShaderPath.vertexPath, mShaderPath.fragmentPath, renderer.GetSceneShaderConfig());
         mShaderPath = {};
     });
     ImGui::SameLine();
@@ -413,13 +275,13 @@ void EditorUI::SetScene(Scene &scene)
 }
 void EditorUI::OnRender(Camera &camera, CameraController &controller)
 {
-    ShowCursor();
-
     ImGui_ImplVulkan_NewFrame();
     ImGui_ImplGlfw_NewFrame();
     ImGui::NewFrame();
 
     ImGui::DockSpaceOverViewport();
+
+    ImGui::ShowDemoWindow();
 
     MainMenuBar();
     StyleEditorPanel();
@@ -512,11 +374,13 @@ FileDialog dialog;
 
 void EditorUI::ValuePanel(Camera &camera)
 {
+    Renderer &renderer = Application::GetInstance()->GetRenderer();
+
     ImGui::Begin("Value editor");
 
-    int in = (int)Renderer::GetInputInt();
+    int in = (int)renderer.GetInputInt();
     ImGui::SliderInt("renderer mode", &in, 0, 4);
-    Renderer::SetInputInt(in);
+    renderer.SetInputInt(in);
 
     ImGui::Text("Fps: %d", Application::GetInstance()->GetFps());
 
@@ -524,9 +388,101 @@ void EditorUI::ValuePanel(Camera &camera)
     camera.SetPosition(DragFloat3("Position", camera.GetPosition(), 0.01f));
     camera.SetFront(DragFloat3("Front", camera.GetFront(), 0.01f));
 
-    ImGui::SeparatorText("Text Renderer");
+    ImGui::SeparatorText("Mouse Input test");
 
-    ImGui::SliderInt("Text Mode", &TextRenderer::GetPushConstant().mode, 0, 10);
+    std::string stringButtonState[] =
+        {
+            "None",
+            "Pressed",
+            "Released",
+            "Repeat",
+        };
+
+    std::string CursorMode[] =
+        {
+            "None",
+            "Normal",
+            "Disable",
+            "Hidden"};
+
+    const Mouse &mouse = Application::GetInstance()->GetMouse();
+
+    ImGui::Text("Left: %s", stringButtonState[(uint32_t)mouse.mLeftState].c_str());
+    ImGui::Text("Right: %s", stringButtonState[(uint32_t)mouse.mRightState].c_str());
+    ImGui::Text("Middle: %s", stringButtonState[(uint32_t)mouse.mMiddleState].c_str());
+
+    ImGui::Text("Left Counter: %d", mouse.mLeftClickCounter);
+    ImGui::Text("Right Counter: %d", mouse.mRightClickCounter);
+    ImGui::Text("Middle Counter: %d", mouse.mMiddleClickCounter);
+
+    ImGui::Text("Left Click: %d", mouse.mLeftClicked);
+    ImGui::Text("Right Click: %d", mouse.mRightClicked);
+    ImGui::Text("Middle Click: %d", mouse.mMiddleClicked);
+
+    ImGui::Text("Left Immediate Click: %d", mouse.mLeftImmediateClicked);
+    ImGui::Text("Right Immediate Click: %d", mouse.mRightImmediateClicked);
+    ImGui::Text("Middle Immediate Click: %d", mouse.mMiddleImmediateClicked);
+
+    ImGui::Text("Left Double Click: %d", mouse.mLeftDoubleClicked);
+    ImGui::Text("Right Double Click: %d", mouse.mRightDoubleClicked);
+    ImGui::Text("Middle Double Click: %d", mouse.mMiddleDoubleClicked);
+
+    ImGui::Text("Cursor Pos: %f %f", mouse.mCursorPosition.x, mouse.mCursorPosition.y);
+    ImGui::Text("Cursor Offset: %f %f", mouse.mCursorOffset.x, mouse.mCursorOffset.y);
+
+    ImGui::Text("Left Dragging: %d", mouse.IsDragging(MouseButton::Left));
+    ImGui::Text("Right Dragging: %d", mouse.IsDragging(MouseButton::Right));
+    ImGui::Text("Middle Dragging: %d", mouse.IsDragging(MouseButton::Middle));
+
+    ImGui::SeparatorText("Editable values");
+
+    for (auto &[label, value] : mEditableValues)
+    {
+        switch (value.type)
+        {
+        case EditableValueType::None:
+            break;
+        case EditableValueType::String:
+            ImGui::InputText(label.c_str(), value.str);
+            break;
+        case EditableValueType::Float:
+            ImGui::DragFloat(label.c_str(), value.floatValue, 0.01f);
+            break;
+        case EditableValueType::Int:
+            ImGui::DragInt(label.c_str(), value.intValue);
+            break;
+        case EditableValueType::Vec2:
+            ImGui::DragFloat2(label.c_str(), value.floatValue, 0.01f);
+            break;
+        case EditableValueType::Vec3:
+            ImGui::DragFloat3(label.c_str(), value.floatValue, 0.01f);
+            break;
+        case EditableValueType::Vec4:
+            ImGui::DragFloat4(label.c_str(), value.floatValue, 0.01f);
+            break;
+        case EditableValueType::IVec2:
+            ImGui::DragInt2(label.c_str(), value.intValue);
+            break;
+        case EditableValueType::IVec3:
+            ImGui::DragInt3(label.c_str(), value.intValue);
+            break;
+        case EditableValueType::IVec4:
+            ImGui::DragInt4(label.c_str(), value.intValue);
+            break;
+        case EditableValueType::UVec2:
+            ImGui::DragInt(label.c_str(), value.intValue, 1.f, 0, INT32_MAX);
+            break;
+        case EditableValueType::UVec3:
+            ImGui::DragInt(label.c_str(), value.intValue, 1.f, 0, INT32_MAX);
+            break;
+        case EditableValueType::UVec4:
+            ImGui::DragInt(label.c_str(), value.intValue, 1.f, 0, INT32_MAX);
+            break;
+        case EditableValueType::UInt:
+            ImGui::DragInt(label.c_str(), value.intValue);
+            break;
+        }
+    }
 
     ImGui::End();
 }
@@ -537,7 +493,7 @@ void EditorUI::ModelImporterPanel()
         return;
 
     std::string filename;
-    if (mFileDialog.OpenFile("Import Model", "", filename, &mEnableModelImporter))
+    if (mFileDialog.OpenFile("Import Model", "", filename, &mEnableModelImporter, {.iconFont = mIconFont}))
     {
         std::shared_ptr<ModelImporter> importer = std::make_shared<AssimpImporter>();
         importer->Import(filename.c_str(), *mScene);
@@ -560,9 +516,59 @@ glm::vec2 QuadraticBezierCurve(const glm::vec2 &p0, const glm::vec2 &p1, const g
     return result;
 }
 
+bool IsBetween(const glm::vec2 &value, const glm::vec2 &min, const glm::vec2 &max)
+{
+    return (min.x <= value.x && value.x <= max.x) && (min.y <= value.y && value.y <= max.y);
+}
+
 void EditorUI::GameViewPanel(Camera &camera, CameraController &controller)
 {
+    Mouse &mouse = Application::GetInstance()->GetMouse();
     ImGui::Begin("Game view");
+
+    mGameViewMousePos.x = (ImGui::GetMousePos().x - ImGui::GetWindowPos().x) / ImGui::GetWindowSize().x;
+    mGameViewMousePos.y = (ImGui::GetMousePos().y - ImGui::GetWindowPos().y) / ImGui::GetWindowSize().y;
+    mGameViewMousePos = (mGameViewMousePos * 2.f) - 1.f;
+
+    glm::vec4 worldPos = mScene->GetCamera().GetInverse() * glm::vec4(mGameViewMousePos, 1.f, 1.f);
+    worldPos /= worldPos.w;
+
+    if (mouse.IsClicked(MouseButton::Left, true) && IsBetween(mGameViewMousePos, glm::vec2(-1), glm::vec2(1)))
+    {
+        mTmin = FLT_MAX;
+        Entity nearEntity;
+
+        ray.origin = mScene->GetCamera().GetPosition();
+        ray.direction = glm::normalize(glm::vec3(worldPos) - mScene->GetCamera().GetPosition());
+
+        mScene->Each<MeshRendererComponent>([&](Entity entity, MeshRendererComponent &component) {
+            if (mSelectedEntity == entity)
+            {
+                return;
+            }
+
+            const Mesh &mesh = mScene->GetResourceManager().GetMeshManager().GetMesh(component.mesh);
+            glm::vec3 min = glm::vec3(0), max = glm::vec3(0);
+            mesh.GetMinMax(entity.GetComponent<Transform>().GetMatrix(), min, max);
+            float t = ray.AABBIntersection(min, max);
+
+            if (t > 0 && t < mTmin)
+            {
+                mTmin = t;
+                nearEntity = entity;
+            }
+        });
+
+        mSelectedEntity = nearEntity;
+        if (mSelectedEntity.IsValid())
+            mGizmos = std::make_shared<TransformGizmos>(mSelectedEntity);
+    }
+
+    if (mGizmos != nullptr)
+    {
+        // mGizmos->SetMouse(worldPos, Application::GetInstance()->GetMouse());
+    }
+
     ImVec2 size = ImGui::GetContentRegionAvail();
     float aspectRatio = size.x / size.y;
     ImGui::Image((ImTextureID)mGameViewTexture, size);
@@ -571,13 +577,26 @@ void EditorUI::GameViewPanel(Camera &camera, CameraController &controller)
 
     controller.EnableMouseControl(false);
     controller.EnableKeyboardControl(false);
+    mouse.UnLockCursor();
     if (ImGui::IsItemHovered())
     {
         controller.EnableKeyboardControl(true);
-        if (ImGui::IsMouseDragging(ImGuiMouseButton_Left) || ImGui::IsMouseDown(ImGuiMouseButton_Left))
+        if (ImGui::IsMouseDragging(ImGuiMouseButton_Left))
         {
             controller.EnableMouseControl(true);
-            DisableCursor();
+            mouse.SetCursorMode(CursorMode::Hidden);
+
+            glm::vec2 center = {1920 / 2, 1080 / 2};
+
+            center = glm::vec2(ImGui::GetWindowSize().x / 2, ImGui::GetWindowSize().y / 2);
+            center += glm::vec2(ImGui::GetWindowPos().x / 2, ImGui::GetWindowPos().y / 2);
+            center = glm::ivec2(center);
+
+            mouse.LockCursor(mouse.GetPosition());
+        }
+        else
+        {
+            mouse.SetCursorMode(CursorMode::Normal);
         }
     }
     ImGui::End();
@@ -616,7 +635,7 @@ void EditorUI::ImageImporterPanel()
         return;
 
     std::string filename;
-    if (mFileDialog.OpenFile("Import Image", "", filename, &mEnableImageImporter))
+    if (mFileDialog.OpenFile("Import Image", "", filename, &mEnableImageImporter, {.iconFont = mIconFont}))
     {
         mScene->GetResourceManager().GetTextureManager().LoadTexture(filename, filename);
     }
@@ -676,7 +695,10 @@ void EditorUI::TextComponentController()
 
 void EditorUI::MaterialEditor()
 {
-    ImGui::Begin("Material editor", ImGui::GetStateStorage()->GetBoolRef(ImGui::GetID("EnableMaterialEditor")));
+    if (!mEnableMaterialEditor)
+        return;
+
+    ImGui::Begin("Material editor", &mEnableMaterialEditor);
     static std::string preview = "None";
 
     if (ImGui::BeginCombo("Material", preview.c_str()))
@@ -907,17 +929,47 @@ void EditorUI::AddImages(const Image &image)
     mViewImages.emplace_back(image.GetImageView().GetHandle(), image.GetSize());
 }
 
+void EditorUI::OnGameRender()
+{
+    if (mGizmos != nullptr)
+        mGizmos->Render();
+
+    Application::GetInstance()->GetDebugRenderer().DrawCube(ray.GetPoint(mTmin), 0.1, glm::vec4(1));
+
+    mScene->Each<MeshRendererComponent>([&](Entity entity, MeshRendererComponent &meshRenderer) {
+        if (meshRenderer.material.size() != 0 && meshRenderer.mesh.size() != 0)
+        {
+            const Mesh &mesh = mScene->GetResourceManager().GetMeshManager().GetMesh(meshRenderer.mesh);
+            const Material &material = mScene->GetResourceManager().GetMaterialManager().GetMaterial(meshRenderer.material);
+            glm::vec3 min, max;
+            mesh.GetMinMax(entity.GetComponent<Transform>().GetMatrix(), min, max);
+            Application::GetInstance()->GetDebugRenderer().DrawCuboid(min, max, glm::vec4(1));
+        }
+    });
+}
+
+void EditorUI::SetSelectedEntity(Entity entity)
+{
+    mSelectedEntity = entity;
+}
+
+Entity EditorUI::GetSelectedEntity() const
+{
+    return mSelectedEntity;
+}
+
 void EditorUI::Present(const Surface &surface)
 {
-    uint32_t imageIndex = surface.swapchain.GetNextImageIndex(
-        Renderer::mImageAcquiredSemaphore, {});
+    Renderer &renderer = Application::GetInstance()->GetRenderer();
+
+    uint32_t imageIndex = surface.swapchain.GetNextImageIndex(renderer.mImageAcquiredSemaphore, {});
     if (imageIndex == UINT32_MAX)
     {
         return;
     }
 
-    Renderer::mPresentCommandBuffer.BeginRecording();
-    Renderer::mPresentRenderPass.CmdBeginRenderPass(Renderer::mPresentCommandBuffer, surface.frameBuffers[imageIndex], surface.swapchain.GetSize(), {{1, 1, 1, 1}});
+    renderer.mPresentCommandBuffer.BeginRecording();
+    renderer.mPresentRenderPass.CmdBeginRenderPass(renderer.mPresentCommandBuffer, surface.frameBuffers[imageIndex], surface.swapchain.GetSize(), {{1, 1, 1, 1}});
 
     VkViewport viewport =
         {
@@ -931,22 +983,22 @@ void EditorUI::Present(const Surface &surface)
         .extent = {(uint32_t)viewport.width, (uint32_t)viewport.height},
     };
 
-    VkDescriptorSet descriptorSets[] = {Renderer::mPresentInputDescriptor.GetDescriptorSet()};
-    vkCmdBindDescriptorSets(Renderer::mPresentCommandBuffer.GetHandle(), VK_PIPELINE_BIND_POINT_GRAPHICS, Renderer::mPresentShader.GetGraphicsPipeline().GetPipelineLayout(), 0, 1, descriptorSets, 0, nullptr);
-    Renderer::mPresentShader.GetGraphicsPipeline().CmdBindPipeline(Renderer::mPresentCommandBuffer);
+    VkDescriptorSet descriptorSets[] = {renderer.mPresentInputDescriptor.GetDescriptorSet()};
+    vkCmdBindDescriptorSets(renderer.mPresentCommandBuffer.GetHandle(), VK_PIPELINE_BIND_POINT_GRAPHICS, renderer.mPresentShader.GetGraphicsPipeline().GetPipelineLayout(), 0, 1, descriptorSets, 0, nullptr);
+    renderer.mPresentShader.GetGraphicsPipeline().CmdBindPipeline(renderer.mPresentCommandBuffer);
 
-    vkCmdSetViewport(Renderer::mPresentCommandBuffer.GetHandle(), 0, 1, &viewport);
-    vkCmdSetScissor(Renderer::mPresentCommandBuffer.GetHandle(), 0, 1, &scissor);
-    vkCmdSetCullMode(Renderer::mPresentCommandBuffer.GetHandle(), VK_CULL_MODE_NONE);
-    vkCmdSetDepthTestEnable(Renderer::mPresentCommandBuffer.GetHandle(), false);
-    vkCmdSetDepthWriteEnable(Renderer::mPresentCommandBuffer.GetHandle(), false);
+    vkCmdSetViewport(renderer.mPresentCommandBuffer.GetHandle(), 0, 1, &viewport);
+    vkCmdSetScissor(renderer.mPresentCommandBuffer.GetHandle(), 0, 1, &scissor);
+    vkCmdSetCullMode(renderer.mPresentCommandBuffer.GetHandle(), VK_CULL_MODE_NONE);
+    vkCmdSetDepthTestEnable(renderer.mPresentCommandBuffer.GetHandle(), false);
+    vkCmdSetDepthWriteEnable(renderer.mPresentCommandBuffer.GetHandle(), false);
 
-    ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), Renderer::mPresentCommandBuffer.GetHandle());
+    ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), renderer.mPresentCommandBuffer.GetHandle());
 
-    Renderer::mPresentRenderPass.CmdEndRenderPass(Renderer::mPresentCommandBuffer);
-    Renderer::mPresentCommandBuffer.EndRecording();
+    renderer.mPresentRenderPass.CmdEndRenderPass(renderer.mPresentCommandBuffer);
+    renderer.mPresentCommandBuffer.EndRecording();
 
-    Renderer::mPresentCommandBuffer.QueueSubmit(GraphicsContext::GetCurrentContext().GetQueues().graphics, Renderer::mImageAcquiredSemaphore, Renderer::mSwapchainRenderFinished, PipelineStage::ColorAttachmentOutput);
+    renderer.mPresentCommandBuffer.QueueSubmit(GraphicsContext::GetCurrentContext().GetQueues().graphics, renderer.mImageAcquiredSemaphore, renderer.mSwapchainRenderFinished, PipelineStage::ColorAttachmentOutput);
 
     VkSwapchainKHR swapchain[] =
         {
@@ -954,7 +1006,7 @@ void EditorUI::Present(const Surface &surface)
         };
     VkSemaphore waitSemaphores[] =
         {
-            Renderer::mSwapchainRenderFinished.GetHandle(),
+            renderer.mSwapchainRenderFinished.GetHandle(),
         };
 
     VkPresentInfoKHR presentInfo =
@@ -970,6 +1022,11 @@ void EditorUI::Present(const Surface &surface)
     vkQueuePresentKHR(GraphicsContext::GetCurrentContext().GetQueues().graphics, &presentInfo);
 
     vkDeviceWaitIdle(GraphicsContext::GetCurrentContext().GetDevice());
+}
+
+const glm::vec2 &EditorUI::GetGameViewMousePos()
+{
+    return mGameViewMousePos;
 }
 
 void EditorUI::MainMenuBar()
@@ -1003,23 +1060,6 @@ void EditorUI::MainMenuBar()
     ImGui::EndMainMenuBar();
 }
 
-void EditorUI::SetImageForViewer(VkImageView view)
-{
-    VkDescriptorImageInfo imageInfo = {};
-    imageInfo.imageView = view;
-    imageInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-
-    VkWriteDescriptorSet write =
-        {
-            .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-            .dstSet = mImageViewTexture,
-            .descriptorCount = 1,
-            .descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
-            .pImageInfo = &imageInfo,
-        };
-    vkUpdateDescriptorSets(GraphicsContext::GetCurrentContext().GetDevice(), 1, &write, 0, nullptr);
-}
-
 void EditorUI::SetColor(const ImGuiStyle &style)
 {
     ImGui::StyleColorsDark();
@@ -1034,15 +1074,6 @@ void EditorUI::SetColor(const ImGuiStyle &style)
         col.y = (col.y <= 0.04045f) ? (col.y / 12.92f) : powf((col.y + 0.055f) / 1.055f, 2.4f);
         col.z = (col.z <= 0.04045f) ? (col.z / 12.92f) : powf((col.z + 0.055f) / 1.055f, 2.4f);
     }
-}
-
-void EditorUI::ShowCursor()
-{
-    Application::GetInstance()->ResetCursor();
-}
-void EditorUI::DisableCursor()
-{
-    Application::GetInstance()->DisableCursor();
 }
 
 void EditorUI::Button(std::string_view label, const std::function<void()> &onClick)
