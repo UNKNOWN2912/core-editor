@@ -116,7 +116,7 @@ void EditorUI::Initialize(const Window &window, const Surface &surface)
                     .Subpass = 0,
                     .MSAASamples = VK_SAMPLE_COUNT_1_BIT,
                 },
-        };
+    };
 
     ImGui_ImplVulkan_Init(&initInfo);
 
@@ -396,7 +396,7 @@ void EditorUI::ValuePanel(Camera &camera)
             "Pressed",
             "Released",
             "Repeat",
-        };
+    };
 
     std::string CursorMode[] =
         {
@@ -695,10 +695,10 @@ void EditorUI::TextComponentController()
 
 void EditorUI::MaterialEditor()
 {
-    if (!mEnableMaterialEditor)
-        return;
+    // if (!ImGui::GetStateStorage()->GetBool(ImGui::GetID("EnableMaterialEditor")))
+    //     return;
 
-    ImGui::Begin("Material editor", &mEnableMaterialEditor);
+    ImGui::Begin("Material editor");
     static std::string preview = "None";
 
     if (ImGui::BeginCombo("Material", preview.c_str()))
@@ -732,7 +732,7 @@ void EditorUI::MaterialEditor()
                 "None",
                 "Front",
                 "Back",
-            };
+        };
 
         ImGui::Checkbox("Depth test", &material.enableDepthTest);
         ImGui::Checkbox("Depth write", &material.enableDepthWrite);
@@ -782,7 +782,7 @@ void EditorUI::MaterialEditor()
                 "None",
                 "Front",
                 "Back",
-            };
+        };
 
         if (ImGui::BeginCombo("Cull mode", cullModeString[(uint64_t)material.cullMode]))
         {
@@ -872,7 +872,7 @@ void EditorUI::MeshRendererController()
                 "None",
                 "Front",
                 "Back",
-            };
+        };
 
         if (ImGui::BeginCombo("Cull mode", cullModeString[(uint64_t)cMaterial.cullMode]))
         {
@@ -905,7 +905,7 @@ void EditorUI::LightController()
             "Directional",
             "Point",
             "Spot",
-        };
+    };
 
     light.SetColor(ColorEdit3("color", light.GetColor()));
     light.SetIntensity(DragFloat("intensity", light.GetIntensity(), 0.1f));
@@ -977,7 +977,7 @@ void EditorUI::Present(const Surface &surface)
             .height = (float)surface.swapchain.GetSize().y,
             .minDepth = 0.f,
             .maxDepth = 1.f,
-        };
+    };
 
     VkRect2D scissor = {
         .extent = {(uint32_t)viewport.width, (uint32_t)viewport.height},
@@ -1003,11 +1003,11 @@ void EditorUI::Present(const Surface &surface)
     VkSwapchainKHR swapchain[] =
         {
             surface.swapchain.GetHandle(),
-        };
+    };
     VkSemaphore waitSemaphores[] =
         {
             renderer.mSwapchainRenderFinished.GetHandle(),
-        };
+    };
 
     VkPresentInfoKHR presentInfo =
         {
@@ -1017,7 +1017,7 @@ void EditorUI::Present(const Surface &surface)
             .swapchainCount = 1,
             .pSwapchains = swapchain,
             .pImageIndices = &imageIndex,
-        };
+    };
 
     vkQueuePresentKHR(GraphicsContext::GetCurrentContext().GetQueues().graphics, &presentInfo);
 

@@ -1,5 +1,6 @@
 Editor
 Build/
+build/
 *.json
 Shaders/*.spv
 Debug/

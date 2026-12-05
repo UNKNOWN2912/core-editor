@@ -92,6 +92,7 @@ bool FileDialog::OpenFile(std::string_view label, std::string_view path, std::st
                     {
                         data.opened = false;
                         file = entry.absolutePath;
+                        ImGui::EndChild();
                         ImGui::End();
                         return true;
                     }
