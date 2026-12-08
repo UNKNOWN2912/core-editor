@@ -77,7 +77,7 @@ void EditorUI::Initialize(const Window &window, const Surface &surface)
 {
     Renderer &renderer = Application::GetInstance()->GetRenderer();
 
-    ImageDeprecated sceneImage = renderer.mSceneResolveAttachment;
+    const Image &sceneImage = renderer.mSceneResolveAttachment;
     VkDescriptorPool descriptorPool = CreateDescriptorPool({
                                                                {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, IMGUI_IMPL_VULKAN_MINIMUM_SAMPLED_IMAGE_POOL_SIZE},
                                                                {VK_DESCRIPTOR_TYPE_SAMPLER, IMGUI_IMPL_VULKAN_MINIMUM_SAMPLER_POOL_SIZE},
@@ -108,8 +108,8 @@ void EditorUI::Initialize(const Window &window, const Surface &surface)
             .QueueFamily = GraphicsContext::GetCurrentContext().GetQueueIndices().graphics,
             .Queue = GraphicsContext::GetCurrentContext().GetQueues().graphics,
             .DescriptorPool = descriptorPool,
-            .MinImageCount = surface.swapchain.GetImageCount(),
-            .ImageCount = surface.swapchain.GetImageCount(),
+            .MinImageCount = surface.GetSwapchain().GetImageCount(),
+            .ImageCount = surface.GetSwapchain().GetImageCount(),
             .PipelineInfoMain =
                 {
                     .RenderPass = renderer.GetPresentRenderPass().GetHandle(),
@@ -124,8 +124,8 @@ void EditorUI::Initialize(const Window &window, const Surface &surface)
     ImGuiIO &io = ImGui::GetIO();
     io.Fonts->AddFontFromFileTTF("./Fonts/GoogleSans-Regular+Icon.ttf", 20.0f);
 
-    mGameViewTexture = ImGui_ImplVulkan_AddTexture(sceneImage.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-    mViewImages.emplace_back(sceneImage.view, sceneImage.size);
+    mGameViewTexture = ImGui_ImplVulkan_AddTexture(sceneImage.GetImageView().GetHandle(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    mViewImages.emplace_back(sceneImage.GetImageView().GetHandle(), sceneImage.GetSize());
 }
 
 glm::vec3 EditorUI::DragFloat3(std::string_view name, const glm::vec3 &initialValue, float speed)
@@ -962,19 +962,19 @@ void EditorUI::Present(const Surface &surface)
 {
     Renderer &renderer = Application::GetInstance()->GetRenderer();
 
-    uint32_t imageIndex = surface.swapchain.GetNextImageIndex(renderer.mImageAcquiredSemaphore, {});
+    uint32_t imageIndex = surface.GetSwapchain().GetNextImageIndex(renderer.mImageAcquiredSemaphore, {});
     if (imageIndex == UINT32_MAX)
     {
         return;
     }
 
     renderer.mPresentCommandBuffer.BeginRecording();
-    renderer.mPresentRenderPass.CmdBeginRenderPass(renderer.mPresentCommandBuffer, surface.frameBuffers[imageIndex], surface.swapchain.GetSize(), {{1, 1, 1, 1}});
+    renderer.mPresentRenderPass.CmdBeginRenderPass(renderer.mPresentCommandBuffer, surface.GetFrameBuffers()[imageIndex], surface.GetSwapchain().GetSize(), {{1, 1, 1, 1}});
 
     VkViewport viewport =
         {
-            .width = (float)surface.swapchain.GetSize().x,
-            .height = (float)surface.swapchain.GetSize().y,
+            .width = (float)surface.GetSwapchain().GetSize().x,
+            .height = (float)surface.GetSwapchain().GetSize().y,
             .minDepth = 0.f,
             .maxDepth = 1.f,
     };
@@ -1002,7 +1002,7 @@ void EditorUI::Present(const Surface &surface)
 
     VkSwapchainKHR swapchain[] =
         {
-            surface.swapchain.GetHandle(),
+            surface.GetSwapchain().GetHandle(),
     };
     VkSemaphore waitSemaphores[] =
         {

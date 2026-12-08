@@ -60,7 +60,6 @@ class Editor : public Application
         GetWindow().SetTitle("Editor");
         GetWindow().SetFullscreen(false);
 
-        Light::Initialize();
         mTextRenderer.Initialize();
 
 #if ENABLE_IMPORT
@@ -102,7 +101,6 @@ class Editor : public Application
         mEditorUi.SetScene(mScene);
 #endif
 
-        Application::GetInstance()->GetDebugRenderer().Initialize();
         Application::GetInstance()->GetDebugRenderer().Enable(true);
 
         mScene.GetResourceManager().GetTextureManager().SetTextureDescriptor(renderer.GetTextureDescriptor());
@@ -172,7 +170,7 @@ class Editor : public Application
 
             previousPos = mScene.GetCamera().GetPosition();
             previousFront = mScene.GetCamera().GetFront();
-            light.GenerateShadowMap(renderer.GetRenderCommands());
+            renderer.GetShadowMapRenderer().GenerateShadowMap(light, renderer.GetRenderCommands());
             renderer.AddLight(light);
         });
 
@@ -254,7 +252,6 @@ class Editor : public Application
         output.close();
 #endif
 
-        Light::Terminate();
         mTextRenderer.Terminate();
     }
 };
